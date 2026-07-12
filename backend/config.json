@@ -1,0 +1,13 @@
+{
+  "temp_min": 25,
+  "temp_max": 70,
+  "hum_min": 20,
+  "hum_max": 80,
+  "meta_peso": 0,
+  "meta_tiempo_min": 0,
+  "correo_destino": "",
+  "auto_notify": false,
+  "meta_tiempo": 0,
+  "correo": "cquito@unitru.edu.pe",
+  "auto_notif": true
+}

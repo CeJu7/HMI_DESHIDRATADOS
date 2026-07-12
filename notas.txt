@@ -1,0 +1,49 @@
+////////////////////GENERAL///////////////////////////
+crear archivos en la terminal "New-Item main.py"
+ESTRUCUTURA:
+HMI/
+├── backend/
+│   ├── HMI_DES/
+│   ├── main.py
+│   ├── database.py
+│   ├── models.py
+│   └── mqtt_client.py
+├── frontend/
+│   ├── node_modules/
+│   ├── src/
+│   ├── package.json
+│   └── vite.config.js
+└── esp32/
+    └── esp32_mqtt.ino
+DOS SERVIDORES
+
+/////////////////////FRONTED//////////////////////////
+- NODE.JS es para construir el js y este lo pasae a HTML, además de actiar un local host para que pueda verlo desde el navegador
+- PARA INICIAR SERVIDOR: Dentro de la carpeta fronted ejecutar "npm run dev"
+RAZONES PARA USAR UN SERVIDOR
+"1. Bloqueos de Seguridad (CORS): Por razones de seguridad, los navegadores web son muy estrictos con los archivos locales (file:///). No dejan que un archivo local "llame" o "importe" código de otros archivos locales en tu computadora para evitar que una página maliciosa robe tu información. Como React funciona uniendo cientos de pequeños archivos (componentes, librerías, imágenes), el navegador simplemente los bloquearía. Un servidor web (http://) engaña al navegador diciéndole: "Tranquilo, todo esto viene de un sitio web seguro (tu propia computadora)", permitiendo que los archivos se comuniquen entre sí.
+2. Traducción en tiempo real: Los navegadores web son un poco tontos; solo entienden HTML, CSS y JavaScript básico. React utiliza un formato especial llamado JSX (que mezcla HTML dentro de JavaScript) que el navegador no puede leer. El servidor de Vite actúa como un traductor súper rápido: mientras tú escribes código moderno de React, el servidor lo procesa, lo empaqueta y le entrega al navegador el JavaScript clásico que sí entiende.
+3. Hot Module Replacement (HMR): Esta es la "magia" de Vite. El servidor mantiene una línea de comunicación abierta con tu navegador. Si no tuvieras servidor, cada vez que cambias el color de un botón en tu código, tendrías que guardar, ir al navegador y darle a "Actualizar" (F5). Con el servidor, este detecta el cambio e inyecta la actualización directamente en la página en milisegundos, sin que tengas que recargar nada."
+4. Se instalo Recharts: "npm install recharts"
+npm run dev
+npm run dev -- --host
+
+/////////////////////BACKEND//////////////////////////
+Entorno virtual: HMI_DES
+ACTIVAR EL ENTORNO VIRTUAL: HMI_DES\Scripts\activate
+Activar backend: python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
+pip install uvicorn[standard]
+detener: crtl + c
+
+////////////////////ESP32//////////////////////////////
+Instalar librería: PubSubClient(para protocolos mqtt)
+BROKER: Cuando FastAPI quiere encender el LED, no le manda un mensaje al ESP32; le manda un mensaje al Broker diciendo: "A quien le interese el LED, que se encienda". El Broker recibe el mensaje y se lo retransmite al ESP32 instantáneamente.
+
+test api: Invoke-RestMethod -Uri "http://localhost:8000/api/led" -Method POST -Body '{"encendido": true}' -ContentType "application/json"
+Invoke-RestMethod -Uri "http://localhost:8000/api/led" -Method POST -Body '{"encendido": false}' -ContentType "application/json"
+ctrl + c
+
+
+Grafica peso, peso perdido, indicador de deshidratación
+
+Indicadores ventiladores, indicador de la resistencia térmica, 
