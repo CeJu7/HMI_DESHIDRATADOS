@@ -22,19 +22,6 @@ TOKEN_EXPIRE_HOURS = 8
 # ============ HASHING DE CONTRASEÑAS ============
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# ============ USUARIOS DE PRUEBA ============
-# TODO: reemplazar por consulta a base de datos
-USERS = {
-    "admin": {
-        "password": pwd_context.hash("admin123"),
-        "role": "admin"
-    },
-    "operador": {
-        "password": pwd_context.hash("operador123"),
-        "role": "usuario"
-    }
-}
-
 # ============ ESQUEMA OAuth2 ============
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/login")
 
@@ -97,19 +84,24 @@ router = APIRouter()
 @router.post("/api/login", response_model=LoginResponse)
 async def login(request: LoginRequest):
     """Endpoint de inicio de sesión"""
-    user = USERS.get(request.usuario)
+    from database import get_db
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM usuarios WHERE usuario = ?", (request.usuario,))
+    user = cursor.fetchone()
+    conn.close()
 
-    if not user or not pwd_context.verify(request.contrasena, user["password"]):
+    if not user or not pwd_context.verify(request.contrasena, user["contrasena_hash"]):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Usuario o contraseña incorrectos"
         )
 
-    token = crear_token({"sub": request.usuario, "role": user["role"]})
-    print(f"[Auth] Usuario '{request.usuario}' inició sesión con rol '{user['role']}'")
+    token = crear_token({"sub": request.usuario, "role": user["rol"]})
+    print(f"[Auth] Usuario '{request.usuario}' inició sesión con rol '{user['rol']}'")
 
     return LoginResponse(
         access_token=token,
-        role=user["role"],
+        role=user["rol"],
         usuario=request.usuario
     )

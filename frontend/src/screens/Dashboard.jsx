@@ -103,7 +103,7 @@ function Img({ src, alt, width, height, style = {} }) {
 }
 
 export default function Dashboard() {
-  const { user, role, logout } = useAuth();
+  const { user, role, logout, api } = useAuth();
   const navigate = useNavigate();
 
   const [subScreen,    setSubScreen]    = useState("control");
@@ -113,7 +113,57 @@ export default function Dashboard() {
   const [setPoint,     setSetPoint]     = useState("");
   const [cargando,     setCargando]     = useState(false);
   const [ahora,        setAhora]        = useState(new Date());
+  const [recetasData,  setRecetasData]  = useState({ recetas: { naranja: 60, arandanos: 55 }, receta_activa: "naranja" });
   const wsRef = useRef(null);
+
+  // Cargar recetas
+  useEffect(() => {
+    async function loadRecetas() {
+      try {
+        const { data } = await api.get("/api/recetas");
+        setRecetasData(data);
+        if (data.receta_activa && data.recetas[data.receta_activa]) {
+          setSetPoint(data.recetas[data.receta_activa]);
+        }
+      } catch (err) {
+        console.error("Error al cargar recetas", err);
+      }
+    }
+    loadRecetas();
+  }, [api]);
+
+  async function seleccionarReceta(nombre) {
+    if (role === "visitante") return;
+    try {
+      const res = await api.put("/api/recetas/seleccionar", { nombre });
+      if (res.data.status === "success") {
+        setRecetasData(prev => ({ ...prev, receta_activa: nombre }));
+        setSetPoint(recetasData.recetas[nombre]);
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Error al seleccionar receta");
+    }
+  }
+
+  async function guardarReceta(nombre, tempStr) {
+    if (role !== "admin") return;
+    const temp = parseFloat(tempStr);
+    if (isNaN(temp)) return;
+    try {
+      const res = await api.put("/api/recetas/modificar", { nombre, setpoint: temp });
+      if (res.data.status === "success") {
+        setRecetasData(prev => ({ ...prev, recetas: res.data.recetas }));
+        if (recetasData.receta_activa === nombre) {
+          setSetPoint(temp);
+        }
+        alert("Receta guardada exitosamente");
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Error al guardar receta");
+    }
+  }
 
   // Clock
   useEffect(() => {
@@ -146,10 +196,14 @@ export default function Dashboard() {
   async function enviarComando(encendido) {
     setCargando(true);
     try {
+      const payload = { encendido };
+      if (encendido) {
+        payload.setpoint = parseFloat(setPoint) || 0;
+      }
       const res = await fetch("http://localhost:8000/api/led", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ encendido }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) setSistemaActivo(encendido);
     } catch {}
@@ -262,22 +316,24 @@ export default function Dashboard() {
               <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
                 <button
                   onClick={() => enviarComando(true)}
-                  disabled={cargando}
+                  disabled={cargando || role === "visitante"}
                   style={{
                     background: C.green, color: C.white, border: "none",
                     borderRadius: 6, padding: "14px 30px",
-                    fontSize: 16, fontWeight: 900, cursor: "pointer", letterSpacing: 1,
+                    fontSize: 16, fontWeight: 900, cursor: role === "visitante" ? "not-allowed" : "pointer", letterSpacing: 1,
+                    opacity: role === "visitante" ? 0.5 : 1,
                   }}
                 >
                   INICIO
                 </button>
                 <button
                   onClick={() => enviarComando(false)}
-                  disabled={cargando}
+                  disabled={cargando || role === "visitante"}
                   style={{
                     background: C.red, color: C.white, border: "none",
                     borderRadius: 6, padding: "14px 30px",
-                    fontSize: 16, fontWeight: 900, cursor: "pointer", letterSpacing: 1,
+                    fontSize: 16, fontWeight: 900, cursor: role === "visitante" ? "not-allowed" : "pointer", letterSpacing: 1,
+                    opacity: role === "visitante" ? 0.5 : 1,
                   }}
                 >
                   STOP
@@ -315,6 +371,7 @@ export default function Dashboard() {
                   type="number"
                   value={setPoint}
                   onChange={e => setSetPoint(e.target.value)}
+                  disabled={role === "visitante"}
                   placeholder="°C"
                   style={{
                     display: "block", width: "100%",
@@ -322,6 +379,8 @@ export default function Dashboard() {
                     borderRadius: 4, color: C.white,
                     padding: "7px 10px", marginTop: 5,
                     fontSize: 14, boxSizing: "border-box", outline: "none",
+                    opacity: role === "visitante" ? 0.6 : 1,
+                    cursor: role === "visitante" ? "not-allowed" : "text",
                   }}
                 />
               </div>
@@ -388,7 +447,93 @@ export default function Dashboard() {
 
         {/* ── RECETAS ──────────────────────────────────────────────────── */}
         {subScreen === "recetas" && (
-          <div style={{ background: C.card, borderRadius: 10, flex: 1, minHeight: 300 }} />
+          <div style={{ display: "flex", gap: 16, flex: 1, minHeight: 300 }}>
+            {["naranja", "arandanos"].map(fruta => {
+              const label = fruta.toUpperCase();
+              const activa = recetasData.receta_activa === fruta;
+              const tempActual = recetasData.recetas[fruta];
+
+              return (
+                <div key={fruta} style={{
+                  background: C.card, borderRadius: 10, padding: 20, flex: 1,
+                  display: "flex", flexDirection: "column", gap: 16,
+                  border: activa ? `2px solid ${C.green}` : `1px solid ${C.border}`,
+                  boxShadow: activa ? `0 0 15px ${C.green}44` : "none"
+                }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <h3 style={{ margin: 0, color: C.cyan, fontSize: 18, fontWeight: 800 }}>
+                      {label}
+                    </h3>
+                    {activa && (
+                      <span style={{
+                        background: C.green, color: C.white, padding: "4px 8px",
+                        borderRadius: 4, fontSize: 10, fontWeight: 700
+                      }}>
+                        ACTIVA
+                      </span>
+                    )}
+                  </div>
+                  
+                  <div style={{ flex: 1 }}>
+                    <label style={{ fontSize: 11, color: C.cyan, fontWeight: 700, letterSpacing: 0.5 }}>
+                      SET POINT DE TEMPERATURA (°C):
+                    </label>
+                    {role === "admin" ? (
+                      <div style={{ display: "flex", gap: 10, marginTop: 5 }}>
+                        <input 
+                          type="number"
+                          defaultValue={tempActual}
+                          id={`input-temp-${fruta}`}
+                          style={{
+                            flex: 1, background: C.input, border: `1px solid ${C.border}`,
+                            borderRadius: 4, color: C.white, padding: "7px 10px",
+                            fontSize: 14, outline: "none"
+                          }}
+                        />
+                        <button
+                          onClick={() => {
+                            const val = document.getElementById(`input-temp-${fruta}`).value;
+                            guardarReceta(fruta, val);
+                          }}
+                          style={{
+                            background: C.navBtn, color: C.white, border: "none", borderRadius: 4,
+                            padding: "0 15px", fontSize: 12, fontWeight: 700, cursor: "pointer"
+                          }}
+                        >
+                          GUARDAR
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{
+                        background: C.input, border: `1px solid ${C.border}`,
+                        borderRadius: 4, color: C.white, padding: "7px 10px",
+                        fontSize: 14, marginTop: 5
+                      }}>
+                        {tempActual} °C
+                      </div>
+                    )}
+                  </div>
+
+                  {role !== "visitante" && (
+                    <button
+                      onClick={() => seleccionarReceta(fruta)}
+                      disabled={activa}
+                      style={{
+                        background: activa ? C.border : C.green,
+                        color: activa ? C.cyan : C.white,
+                        border: "none", borderRadius: 6, padding: "12px",
+                        fontSize: 14, fontWeight: 800,
+                        cursor: activa ? "default" : "pointer",
+                        opacity: activa ? 0.6 : 1
+                      }}
+                    >
+                      {activa ? "SELECCIONADA" : "SELECCIONAR RECETA"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
 
       </div>

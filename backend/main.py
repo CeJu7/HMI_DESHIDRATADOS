@@ -1,6 +1,9 @@
 import json
 import asyncio
 import threading
+import time
+import uuid
+import threading
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -13,7 +16,9 @@ load_dotenv()
 from auth import router as auth_router
 from umbrales import router as umbrales_router, leer_config
 from avisos import router as avisos_router, registrar_aviso
+from recetas import router as recetas_router
 from notificaciones import enviar_correo
+from database import init_db, get_db
 
 # ============ GESTOR DE WEBSOCKETS ============
 class ConnectionManager:
@@ -68,8 +73,11 @@ def on_mqtt_connect(client, userdata, flags, rc):
     else:
         print(f"[MQTT] ERROR - Error de conexión: {rc}")
 
+last_db_insert = 0
+
 def on_mqtt_message(client, userdata, msg):
     """Se ejecuta cada vez que llega un mensaje MQTT"""
+    global last_db_insert
     try:
         payload = msg.payload.decode()
         print(f"[MQTT] Mensaje recibido: {payload}")
@@ -79,6 +87,24 @@ def on_mqtt_message(client, userdata, msg):
         if "estado" in data:
             print(f"[MQTT] Estado: {data['estado']}")
             return
+            
+        # ============ INSERCIÓN EN BASE DE DATOS (Cada 10 seg) ============
+        now = time.time()
+        if now - last_db_insert >= 10:
+            try:
+                conn = get_db()
+                cursor = conn.cursor()
+                cursor.execute("SELECT id_lote FROM lotes WHERE estado = 'EN_PROCESO' ORDER BY id_lote DESC LIMIT 1")
+                row = cursor.fetchone()
+                if row:
+                    id_lote = row["id_lote"]
+                    cursor.execute("INSERT INTO variables_proceso (id_lote, temp_camara_c, hr_salida_pct) VALUES (?, ?, ?)",
+                                   (id_lote, data.get("temperatura"), data.get("humedad")))
+                    conn.commit()
+                conn.close()
+                last_db_insert = now
+            except Exception as e:
+                print(f"[MQTT] Error insertando en DB: {e}")
         
         # ============ MONITOREO DE UMBRALES ============
         try:
@@ -147,6 +173,9 @@ async def lifespan(app: FastAPI):
     global event_loop
     event_loop = asyncio.get_event_loop()
     
+    # Inicializar Base de Datos
+    init_db()
+    
     mqtt_thread = threading.Thread(target=mqtt_loop, daemon=True)
     mqtt_thread.start()
     print("[FastAPI] OK - Servidor iniciado")
@@ -162,6 +191,7 @@ app = FastAPI(title="HMI Deshidratador", version="1.0.0", lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(umbrales_router)
 app.include_router(avisos_router)
+app.include_router(recetas_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -174,6 +204,7 @@ app.add_middleware(
 # ============ MODELOS ============
 class ComandoLed(BaseModel):
     encendido: bool
+    setpoint: float = None
 
 # ============ RUTAS ============
 
@@ -202,16 +233,51 @@ async def websocket_sensores(websocket: WebSocket):
 
 @app.post("/api/led")
 async def controlar_led(comando: ComandoLed):
-    """Controlar LED del ESP32"""
+    """Controlar LED del ESP32 y enviar setpoint"""
     encendido = comando.encendido
+    setpoint = comando.setpoint
     mensaje = "ON" if encendido else "OFF"
+    
+    if encendido and setpoint is not None:
+        mensaje = f"ON,{setpoint}"
+        
     print(f"\n[API] Comando LED: {mensaje}")
+    
+    # Manejo de Lotes en Base de Datos
+    try:
+        conn = get_db()
+        cursor = conn.cursor()
+        
+        if encendido:
+            # Terminar cualquier lote en proceso
+            cursor.execute("UPDATE lotes SET estado = 'COMPLETADO', fecha_fin = CURRENT_TIMESTAMP WHERE estado = 'EN_PROCESO'")
+            
+            # Obtener ID de perfil activo
+            cursor.execute("SELECT receta_activa FROM configuracion_general WHERE id_config = 1")
+            row = cursor.fetchone()
+            receta_activa = row["receta_activa"] if row else "naranja"
+            
+            cursor.execute("SELECT id_perfil FROM perfiles_fruta WHERE nombre_fruta = ?", (receta_activa,))
+            p_row = cursor.fetchone()
+            id_perfil = p_row["id_perfil"] if p_row else 1
+            
+            codigo = str(uuid.uuid4())[:8].upper()
+            cursor.execute("INSERT INTO lotes (id_perfil, codigo_lote, masa_inicial_kg, estado) VALUES (?, ?, 0, 'EN_PROCESO')", 
+                           (id_perfil, f"LOTE-{codigo}"))
+        else:
+            # Apagar sistema: terminar lote
+            cursor.execute("UPDATE lotes SET estado = 'COMPLETADO', fecha_fin = CURRENT_TIMESTAMP WHERE estado = 'EN_PROCESO'")
+            
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"[API] Error manejando DB para lote: {e}")
     
     exito = mqtt_publish("test/led", mensaje)
     
     if exito:
         print(f"[API] Publicado exitosamente\n")
-        return {"status": "success", "mensaje": f"LED puesto en {mensaje}"}
+        return {"status": "success", "mensaje": f"Comando enviado: {mensaje}"}
     else:
         print(f"[API] Error publicando\n")
         return {"status": "error", "mensaje": "Error publicando en MQTT"}

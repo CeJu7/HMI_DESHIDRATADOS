@@ -3,7 +3,6 @@
 Módulo de avisos - Historial de alertas del sistema
 """
 import os
-import json
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,13 +10,7 @@ from pydantic import BaseModel
 from auth import requiere_rol
 from notificaciones import enviar_correo
 from umbrales import leer_config
-
-# ============ RUTA DEL ARCHIVO DE AVISOS ============
-AVISOS_PATH = os.path.join(os.path.dirname(__file__), "avisos.json")
-
-# ============ ALMACENAMIENTO EN MEMORIA ============
-# TODO: reemplazar por consulta a base de datos
-avisos_lista: list = []
+from database import get_db
 
 # ============ MODELOS PYDANTIC ============
 class EnviarAvisoRequest(BaseModel):
@@ -25,35 +18,47 @@ class EnviarAvisoRequest(BaseModel):
 
 # ============ FUNCIONES AUXILIARES ============
 def leer_avisos() -> list:
-    """Lee los avisos desde avisos.json"""
-    global avisos_lista
-    try:
-        with open(AVISOS_PATH, "r", encoding="utf-8") as f:
-            avisos_lista = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        avisos_lista = []
-    return avisos_lista
-
-def guardar_avisos(lista: list):
-    """Guarda los avisos en avisos.json"""
-    with open(AVISOS_PATH, "w", encoding="utf-8") as f:
-        json.dump(lista, f, indent=2, ensure_ascii=False)
+    """Lee los avisos desde la tabla alarmas"""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id_alarma as id, tipo_alarma as tipo, mensaje, timestamp as fecha, enviado FROM alarmas ORDER BY id_alarma DESC")
+    rows = cursor.fetchall()
+    conn.close()
+    
+    return [dict(row) for row in rows]
 
 def registrar_aviso(tipo: str, mensaje: str) -> dict:
     """Registra un nuevo aviso en el historial"""
-    global avisos_lista
-    avisos_lista = leer_avisos()
+    conn = get_db()
+    cursor = conn.cursor()
+    
+    # Obtener el lote activo o usar el dummy (0)
+    cursor.execute("SELECT id_lote FROM lotes WHERE estado = 'EN_PROCESO' ORDER BY id_lote DESC LIMIT 1")
+    row_lote = cursor.fetchone()
+    
+    if row_lote:
+        id_lote = row_lote["id_lote"]
+    else:
+        cursor.execute("SELECT id_lote FROM lotes WHERE id_lote = 0")
+        if not cursor.fetchone():
+            cursor.execute("INSERT INTO lotes (id_lote, id_perfil, codigo_lote, masa_inicial_kg, estado) VALUES (0, 1, 'SISTEMA', 0, 'COMPLETADO')")
+        id_lote = 0
 
+    cursor.execute(
+        "INSERT INTO alarmas (id_lote, tipo_alarma, mensaje, estado, enviado) VALUES (?, ?, ?, 'ACTIVA', 0)",
+        (id_lote, tipo, mensaje)
+    )
+    id_alarma = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    
     nuevo_aviso = {
-        "id": len(avisos_lista) + 1,
+        "id": id_alarma,
         "tipo": tipo,
         "mensaje": mensaje,
         "fecha": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "enviado": False
     }
-
-    avisos_lista.append(nuevo_aviso)
-    guardar_avisos(avisos_lista)
     print(f"[Avisos] Nuevo aviso registrado: [{tipo}] {mensaje}")
     return nuevo_aviso
 
@@ -63,8 +68,7 @@ router = APIRouter()
 @router.get("/api/avisos")
 async def obtener_avisos(user: dict = Depends(requiere_rol("admin"))):
     """Retorna el historial de avisos (solo admin)"""
-    avisos = leer_avisos()
-    return avisos
+    return leer_avisos()
 
 @router.post("/api/avisos/enviar")
 async def enviar_aviso(
@@ -79,7 +83,7 @@ async def enviar_aviso(
         raise HTTPException(status_code=404, detail="Aviso no encontrado")
 
     config = leer_config()
-    destino = config.get("correo", "")
+    destino = config.get("correo_destino", "")
 
     if not destino:
         raise HTTPException(
@@ -94,8 +98,12 @@ async def enviar_aviso(
     )
 
     if exito:
-        aviso["enviado"] = True
-        guardar_avisos(avisos)
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE alarmas SET enviado = 1 WHERE id_alarma = ?", (request.id,))
+        conn.commit()
+        conn.close()
+        
         print(f"[Avisos] Aviso #{request.id} enviado por correo a {destino}")
         return {"status": "success", "mensaje": f"Aviso #{request.id} enviado a {destino}"}
     else:

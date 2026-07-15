@@ -9,37 +9,43 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from auth import get_current_user, requiere_rol
 
-# ============ RUTA DEL ARCHIVO DE CONFIGURACIÓN ============
-CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.json")
-
-# ============ CONFIGURACIÓN POR DEFECTO ============
-DEFAULT_CONFIG = {
-    "temp_min": 30,
-    "temp_max": 70,
-    "hum_min": 20,
-    "hum_max": 80,
-    "meta_peso": 0,
-    "meta_tiempo": 0,
-    "correo": "",
-    "auto_notif": False
-}
+from database import get_db
 
 # ============ FUNCIONES AUXILIARES ============
-# TODO: reemplazar por consulta a base de datos
 def leer_config() -> dict:
-    """Lee la configuración desde config.json"""
-    try:
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        guardar_config(DEFAULT_CONFIG)
-        return DEFAULT_CONFIG.copy()
+    """Lee la configuración desde SQLite"""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM configuracion_general WHERE id_config = 1")
+    row = cursor.fetchone()
+    conn.close()
+    
+    if row:
+        return dict(row)
+    return {}
 
 def guardar_config(data: dict):
-    """Guarda la configuración en config.json"""
-    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    print(f"[Umbrales] Configuración guardada en {CONFIG_PATH}")
+    """Guarda la configuración en SQLite"""
+    conn = get_db()
+    cursor = conn.cursor()
+    
+    # We map keys to columns
+    # We only update the columns that are present in data and are part of the table
+    valid_cols = ["correo_destino", "auto_notify", "temp_min", "temp_max", "hum_min", "hum_max", "meta_peso", "meta_tiempo_min"]
+    updates = []
+    values = []
+    for k, v in data.items():
+        if k in valid_cols:
+            updates.append(f"{k} = ?")
+            values.append(v)
+            
+    if updates:
+        values.append(1) # id_config = 1
+        query = f"UPDATE configuracion_general SET {', '.join(updates)} WHERE id_config = ?"
+        cursor.execute(query, tuple(values))
+        conn.commit()
+    conn.close()
+    print("[Umbrales] Configuración guardada en DB")
 
 # ============ ROUTER ============
 router = APIRouter()
